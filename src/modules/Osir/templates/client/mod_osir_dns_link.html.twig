@@ -1,0 +1,23 @@
+{#
+  The client-area DNS link for one domain order, shown ONLY for domains whose DNS this plugin
+  manages: an active order on an OSIR registrar that is not in Test Mode. Domains on any other
+  registrar render nothing, which is what a shop with more than one registrar needs.
+
+  A module cannot add a tab to the domain page, so a theme places this. One line in the theme's
+  mod_servicedomain_manage.html.twig, beside the other tabs:
+
+      {% include 'mod_osir_dns_link.html.twig' ignore missing with {'order_id': order.id} only %}
+
+  `ignore missing` covers the module being removed: the template is gone and the line renders
+  nothing instead of failing. `only` keeps the partial from picking up a 'class' or 'label' that
+  happens to exist in the theme's own scope. Deactivating the module is handled below, by the
+  extension check - and a missing order_id renders nothing rather than failing the page, because
+  both platforms run Twig with strict_variables.
+
+  Options, all optional:
+      'class'  the <a> class your theme uses for a tab   (default: nav-link)
+      'label'  the wording                               (default: DNS)
+#}
+{% if order_id is defined and order_id and guest.extension_is_on({'mod': 'osir'}) and client and client.osir_dns_available({'order_id': order_id}) %}
+    <a class="{{ class|default('nav-link') }}" href='{{ "osir/dns/#{order_id}"|url }}'>{{ label|default('DNS'|trans) }}</a>
+{% endif %}

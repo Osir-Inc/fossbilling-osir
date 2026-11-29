@@ -44,6 +44,26 @@
         </div>
     </div>
 
+    {% if currency_error %}
+        <div class="alert alert-danger">{{ currency_error }}</div>
+    {% else %}
+        {% if currency and currency.code != 'USD' %}
+            <div class="alert alert-info">
+                {{ 'OSIR invoices in USD. Costs and prices below are in %s, converted at 1 %s = %s USD, the rate under Settings → Currencies.'|trans|format(currency.code, currency.code, currency.rate) }}
+                {% if currency.rate_updated %}
+                    {{ 'That rate last changed on %s — check it before applying prices.'|trans|format(currency.rate_updated) }}
+                {% endif %}
+            </div>
+        {% endif %}
+        {# A default currency whose own rate is not 1 scales every invoice FOSSBilling writes, so
+           the prices saved here would not be the amounts customers are charged. #}
+        {% if currency and currency.default_rate != 1 %}
+            <div class="alert alert-warning">
+                {{ 'The conversion rate of %s, your default currency, is %s instead of 1. FOSSBilling multiplies invoices by it, so what is priced here is not what customers would be charged. Set it to 1 under Settings → Currencies.'|trans|format(currency.code, currency.default_rate) }}
+            </div>
+        {% endif %}
+    {% endif %}
+
     <div class="alert alert-warning d-none" id="osir-test-mode-note">
         {{ 'This registrar is in Test Mode. OSIR has no test environment, so the adapter and this import refuse to work until you turn Test Mode off (Domain Management → Registrars → OSIR).'|trans }}
     </div>
@@ -72,7 +92,7 @@
                         <input class="form-control" id="osir-markup-percent" inputmode="decimal" value="20" autocomplete="off">
                     </div>
                     <div class="col-sm-3 col-lg-2">
-                        <label class="form-label" for="osir-markup-fixed">{{ 'Plus fixed (USD)'|trans }}</label>
+                        <label class="form-label" for="osir-markup-fixed">{{ 'Plus fixed (%s)'|trans|format(currency.code|default('USD')) }}</label>
                         <input class="form-control" id="osir-markup-fixed" inputmode="decimal" value="0.00" autocomplete="off">
                     </div>
                     <div class="col-sm-6 col-lg-3">

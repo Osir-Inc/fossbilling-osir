@@ -62,10 +62,22 @@ class Admin implements \FOSSBilling\InjectionAwareInterface
             throw new \LogicException('Unexpected api_admin service.');
         }
 
+        // A shop whose default currency is not USD needs a USD rate to price with; without one the
+        // page still opens and says what to add, rather than failing when the first TLD is priced.
+        try {
+            $currency = $api->call('osir_pricing_currency');
+            $currencyError = null;
+        } catch (\Exception $e) {
+            $currency = null;
+            $currencyError = $e->getMessage();
+        }
+
         return $app->render('mod_osir_index', [
             'registrars' => $api->call('osir_registrars'),
             'max_tlds' => \Box\Mod\Osir\Service::MAX_TLDS_PER_CALL,
             'max_domains' => \Box\Mod\Osir\Service::MAX_DOMAINS_PER_CALL,
+            'currency' => $currency,
+            'currency_error' => $currencyError,
         ]);
     }
 }

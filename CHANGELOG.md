@@ -4,6 +4,42 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.6.0] - 2026-11-29
+
+### Changed
+- **No more switching your shop's currency to import prices.** The TLD import used to refuse unless USD was
+  FOSSBilling's *default* currency, so a shop in another currency had to switch the default, import, and
+  switch back — which re-prices everything else while it is switched. Now OSIR's USD prices are converted
+  with the rate you already have under **Settings → Currencies**: add USD there (it does not have to be the
+  default) and the import page prices in your own currency, saying which and at what rate. Conversions round
+  up to the cent, so a converted cost is never below what OSIR charges. Without USD among your currencies
+  there is no rate to convert with, and the page says exactly that instead of guessing.
+
+### Added
+- **The DNS link can be shown only for domains OSIR manages.** A shop with several registrars was showing the
+  OSIR DNS tab on every domain. There is now a one-line include for any theme:
+
+  ```twig
+  {% include 'mod_osir_dns_link.html.twig' ignore missing with {'order_id': order.id} %}
+  ```
+
+  It renders the link only for an active order on an OSIR registrar with Test Mode off, and nothing at all
+  for a domain at another registrar. It decides from the order alone — no OSIR API call per page view — and
+  `ignore missing` keeps the line safe if the plugin is ever removed. `class` and `label` are accepted for
+  themes whose markup or wording differs, and the client API behind it, `osir/dns_available`, answers true or
+  false for anyone who prefers to write the condition themselves.
+- The OSIR theme's own DNS tab is gated the same way, so it too appears only on OSIR domains.
+- **If you pasted the old raw `<a …>` line into a theme, replace it with that include.** The old line has no
+  condition, so it shows a DNS tab on every domain, including the ones at your other registrars.
+- `osir/pricing_currency` (admin) reports the currency the import page prices in, the USD rate it uses and
+  when that rate last changed. The page shows the date, because a rate nobody has refreshed is the one
+  remaining way to price below cost, and warns when the default currency's own rate is not 1 — FOSSBilling
+  multiplies invoices by it, so prices set here would not be what customers are charged.
+
+### Fixed
+- The development stack turns FOSSBilling's API rate limiter off. It is on in a real installation; on a dev
+  stack it only made the e2e suite fail in unrelated places with "Rate limit exceeded".
+
 ## [1.5.2] - 2026-11-26
 
 ### Fixed

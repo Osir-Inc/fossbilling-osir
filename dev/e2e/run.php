@@ -15,7 +15,9 @@ const MOCK = 'http://mock-osir-app:8080';
 const LIVE_KEY = 'osir_live_E2eLiveKeyAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 /** A sandbox key as 1.0.x could store it; 1.1 never uses it and must keep it masked. */
 const OLD_SANDBOX_KEY = 'osir_test_E2eOldSandboxKeyAAAAAAAAAAAAAAAAAAAAAA';
-const CONFIG_PHP = '/fb/config.php';
+/** The FOSSBilling installation, as the e2e container sees it (the app volume). */
+const FB_ROOT = '/fb';
+const CONFIG_PHP = FB_ROOT . '/config.php';
 
 $token = trim((string) file_get_contents('/run/admin-api-token'));
 $suffix = substr(bin2hex(random_bytes(3)), 0, 5); // unique names per run
@@ -135,6 +137,18 @@ function requestCount(): int
 function only(array $requests, string $method, string $pathRegex): array
 {
     return array_values(array_filter($requests, static fn(array $r): bool => $r['method'] === $method && preg_match($pathRegex, $r['path']) === 1));
+}
+
+/** Twig compiles templates to data/cache; a theme override needs that cleared to be seen. */
+function clearTwigCache(): void
+{
+    foreach (glob(FB_ROOT . '/data/cache/*') ?: [] as $entry) {
+        if (is_dir($entry)) {
+            exec('rm -rf ' . escapeshellarg($entry));
+        } else {
+            @unlink($entry);
+        }
+    }
 }
 
 function setConstant(string $name, ?string $value): void
@@ -782,7 +796,7 @@ scenario('13', 'Cancelling an order never deletes the domain at OSIR', function 
     $mark = requestCount();
     [, $error] = fb('order/cancel', ['id' => $orderId, 'reason' => 'e2e']);
     check($error === null, 'order cancelled', (string) $error);
-    check(requestsSince($mark) === [], 'no API call on cancel');
+    check(requestsSince($mark) === [], 'no API call on cancel', json_encode(array_map(static fn(array $r): string => ($r['method'] ?? '?') . ' ' . ($r['path'] ?? '?'), requestsSince($mark))));
     check(isset(mock('state')['domains']["$domain.com"]), 'domain still registered');
 }, ['2']);
 
@@ -931,6 +945,104 @@ scenario('24', 'Premium names: refused by default, allowed only within the cost 
         fbOk('servicedomain/registrar_update', ['id' => $registrarId, 'config' => ['allow_cheaper_premium' => '0', 'max_yearly_cost' => '']]);
     }
 }, ['2']);
+
+scenario('26', 'Prices convert from USD, and the DNS link shows only for OSIR domains', function () use (&$registrarId, &$clientId, $suffix): void {
+    $name = "e2e-link-$suffix";
+    $override = FB_ROOT . '/themes/huraga/html_custom/mod_servicedomain_manage.html.twig';
+    $pdo = new PDO('mysql:host=db;dbname=fossbilling', 'fossbilling', getenv('OSIRFB_DB_PASSWORD') ?: '');
+    $move = $pdo->prepare('UPDATE service_domain SET tld_registrar_id = ? WHERE sld = ? AND tld = ?');
+
+    // Everything this scenario changes is global to the stack - the shop's currency, the
+    // registrar's Test Mode, a service's registrar, a theme override - so all of it is undone in
+    // one place even if a step throws, or every later scenario fails for an unrelated reason.
+    try {
+        // 1. A shop whose default currency is not USD must not have to switch it to import prices.
+        fb('currency/create', ['code' => 'EUR', 'title' => 'Euro', 'conversion_rate' => 0.91, 'format' => '€{{price}}']);
+        fbOk('currency/set_default', ['code' => 'EUR']);
+        fbOk('currency/update', ['code' => 'USD', 'conversion_rate' => 1.25]);
+
+        $currency = fbOk('osir/pricing_currency');
+        check(($currency['code'] ?? null) === 'EUR' && (float) ($currency['rate'] ?? 0) === 1.25, 'the page prices in the default currency, at the configured USD rate', json_encode($currency));
+
+        $preview = array_column(fbOk('osir/tld_preview', ['registrar_id' => $registrarId, 'tlds' => ['.com'], 'markup_percent' => '0', 'markup_fixed' => '0', 'rounding' => 'none']), null, 'tld');
+        // .com costs 10.50 USD at the mock; 10.50 / 1.25 = 8.40 EUR.
+        check(($preview['.com']['cost']['register'] ?? null) === '8.40', 'the USD cost is converted into the default currency', json_encode($preview['.com']['cost'] ?? null));
+
+        // Without USD among the currencies there is no rate to convert with: say so, do not guess.
+        fbOk('currency/delete', ['code' => 'USD']);
+        [, $noUsd] = fb('osir/pricing_currency');
+        check($noUsd !== null && str_contains($noUsd, 'Add USD'), 'with no USD currency, the message says what to add', (string) $noUsd);
+
+        // 2. The DNS link answers for OSIR domains only, so a theme can hide it everywhere else.
+        [$order, $orderError] = orderDomain($clientId, ['action' => 'register', 'register_sld' => $name, 'register_tld' => '.com', 'register_years' => 1]);
+        check($orderError === null, 'a domain is registered for the link check', (string) $orderError);
+        $jar = clientLogin($suffix, $loginError);
+        check($loginError === null, 'the client signs in', (string) $loginError);
+
+        [$yes, $error] = clientApi($jar, 'osir/dns_available', ['order_id' => (int) $order]);
+        check($error === null && $yes === true, 'an OSIR domain offers the DNS link', (string) $error);
+
+        // 3. And the shipped partial, in a theme, the way the README tells people to add it.
+        @mkdir(dirname($override), 0o775, true);
+        $stock = (string) file_get_contents(FB_ROOT . '/modules/Servicedomain/templates/client/mod_servicedomain_manage.html.twig');
+        check($stock !== '', 'the stock domain template is readable');
+        $line = "{% include 'mod_osir_dns_link.html.twig' ignore missing with {'order_id': order.id} only %}\n";
+        file_put_contents($override, $line . $stock);
+        clearTwigCache();
+
+        $page = clientPage($jar, "/order/service/manage/$order", $pageError);
+        check($pageError === null, 'the domain page loads with the include in the theme', (string) $pageError);
+        check(str_contains($page, "osir/dns/$order"), 'the theme shows the DNS link for an OSIR domain');
+
+        // The same domain on another registrar: the link goes, and OSIR was asked nothing.
+        $other = (int) $pdo->query("SELECT id FROM tld_registrar WHERE registrar != 'Osir' ORDER BY id LIMIT 1")->fetchColumn();
+        check($other > 0, 'the stack has another registrar to compare against');
+        $mark = requestCount();
+        $move->execute([$other, $name, '.com']);
+        clearTwigCache();
+        [$no, $otherError] = clientApi($jar, 'osir/dns_available', ['order_id' => (int) $order]);
+        check($otherError === null && $no === false, 'a domain on another registrar offers none', (string) $otherError);
+        $otherPage = clientPage($jar, "/order/service/manage/$order", $pageError);
+        check($pageError === null && !str_contains($otherPage, "osir/dns/$order"), 'and the theme shows no DNS link for it');
+        check(requestsSince($mark) === [], 'deciding all that asked OSIR nothing');
+
+        // A missing order_id must render nothing, not break the page: both platforms run Twig with
+        // strict_variables, so an include without the variable would be a 500 for the client.
+        file_put_contents($override, "{% include 'mod_osir_dns_link.html.twig' ignore missing %}\n" . $stock);
+        clearTwigCache();
+        $bare = clientPage($jar, "/order/service/manage/$order", $pageError);
+        check($pageError === null && $bare !== '', 'an include without an order id renders the page anyway', (string) $pageError);
+
+        $move->execute([$registrarId, $name, '.com']);
+
+        // Test Mode is the other reason the page cannot work, so the link goes too.
+        fbOk('servicedomain/registrar_update', ['id' => $registrarId, 'test_mode' => 1]);
+        [$testMode] = clientApi($jar, 'osir/dns_available', ['order_id' => (int) $order]);
+        check($testMode === false, 'Test Mode offers none either');
+        fbOk('servicedomain/registrar_update', ['id' => $registrarId, 'test_mode' => 0]);
+        [$backOn] = clientApi($jar, 'osir/dns_available', ['order_id' => (int) $order]);
+        check($backOn === true, 'and it comes back when Test Mode is off again');
+
+        // Somebody else's order is never linkable.
+        $otherClient = createClient($suffix . 'l');
+        [$foreign] = orderDomain($otherClient, ['action' => 'register', 'register_sld' => "e2e-link2-$suffix", 'register_tld' => '.com', 'register_years' => 1]);
+        [$foreignAnswer] = clientApi($jar, 'osir/dns_available', ['order_id' => (int) $foreign]);
+        check($foreignAnswer === false, "another client's order offers none");
+    } finally {
+        @unlink($override);
+        clearTwigCache();
+        $move->execute([$registrarId, $name, '.com']);
+        fb('servicedomain/registrar_update', ['id' => $registrarId, 'test_mode' => 0]);
+        fb('currency/create', ['code' => 'USD', 'title' => 'US Dollar', 'conversion_rate' => 1, 'format' => '${{price}}']);
+        fb('currency/set_default', ['code' => 'USD']);
+        fb('currency/update', ['code' => 'USD', 'conversion_rate' => 1]);
+        fb('currency/delete', ['code' => 'EUR']);
+        // Read it back from FOSSBilling, not from the plugin: pricingCurrency() reports rate 1 for a
+        // USD default by construction, so it would pass even if the restore had failed.
+        $usd = fbOk('currency/get', ['code' => 'USD']);
+        check(($usd['default'] ?? false) === true && (float) ($usd['conversion_rate'] ?? 0) === 1.0, 'the shop is back on USD at rate 1', json_encode($usd));
+    }
+}, ['1', '2']);
 
 scenario('25', 'The admin import page serves its script so the browser will run it', function (): void {
     // ClientFence blocks an inline script that carries no nonce; FOSSBilling sends no policy and

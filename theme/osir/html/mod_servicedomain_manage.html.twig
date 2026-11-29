@@ -3,9 +3,17 @@
   with one addition: a DNS tab linking to the OSIR module's client page (/osir/dns/<order id>).
 
   A module cannot add a tab to this page, so the link has to live in a theme. Re-copy this file from the
-  module when you move to a newer FOSSBilling and re-apply the two marked blocks below; without them the
+  module when you move to a newer FOSSBilling and re-apply the marked blocks below; without them the
   DNS page still works, it is just not linked.
+
+  The tab appears only for domains OSIR manages DNS for, so a shop with several registrars shows it
+  on OSIR domains and nowhere else.
 #}
+{# OSIR: the DNS tab is shown only for domains whose DNS OSIR manages - any other registrar, Test
+   Mode or an inactive order renders none. The extension check comes first and Twig stops there, so
+   the module's endpoint is never called when the module is off. #}
+{% set osir_dns = guest.extension_is_on({'mod': 'osir'}) and client and client.osir_dns_available({'order_id': order.id}) %}
+
 {% if order.status == 'active' %}
     <div class="card mb-4">
         <div class="card-header">
@@ -21,9 +29,11 @@
                    data-bs-target="#privacy-tab-pane" href="#privacy-tab-pane">{{ 'Privacy'|trans }}</a>
                 <a class="nav-link" id="ns-tab" data-bs-toggle="tab" data-bs-target="#ns-tab-pane"
                    href="#ns-tab-pane">{{ 'Nameservers'|trans }}</a>
-                {# OSIR: DNS tab (added to the stock template) #}
-                <a class="nav-link" id="dns-tab" data-bs-toggle="tab" data-bs-target="#dns-tab-pane"
-                   href="#dns-tab-pane">{{ 'DNS'|trans }}</a>
+                {# OSIR: DNS tab (added to the stock template), only for domains OSIR manages DNS for #}
+                {% if osir_dns %}
+                    <a class="nav-link" id="dns-tab" data-bs-toggle="tab" data-bs-target="#dns-tab-pane"
+                       href="#dns-tab-pane">{{ 'DNS'|trans }}</a>
+                {% endif %}
                 <a class="nav-link" id="whois-tab" data-bs-toggle="tab"
                    data-bs-target="#whois-tab-pane" href="#whois-tab-pane">{{ 'Whois'|trans }}</a>
                 <a class="nav-link" id="transfer-tab" data-bs-toggle="tab"
@@ -131,13 +141,15 @@
 
             {# Domain WHOIS #}
             {# OSIR: DNS pane (added to the stock template) #}
-            <div class="card-body tab-pane" id="dns-tab-pane" role="tabpanel" tabindex="0">
-                <div class="mb-3">
-                    <h5 class="mt-1 mb-1">{{ 'DNS records'|trans }}</h5>
-                    <span class="small text-muted">{{ 'Point this domain at your website and mail: add and edit A, AAAA, CNAME, MX, TXT and other records. Changes take effect as soon as the record\'s TTL expires.'|trans }}</span>
+            {% if osir_dns %}
+                <div class="card-body tab-pane" id="dns-tab-pane" role="tabpanel" tabindex="0">
+                    <div class="mb-3">
+                        <h5 class="mt-1 mb-1">{{ 'DNS records'|trans }}</h5>
+                        <span class="small text-muted">{{ 'Point this domain at your website and mail: add and edit A, AAAA, CNAME, MX, TXT and other records. Changes take effect as soon as the record\'s TTL expires.'|trans }}</span>
+                    </div>
+                    <a class="btn btn-primary" href='{{ "osir/dns/#{order.id}"|url }}'>{{ 'Manage DNS records'|trans }}</a>
                 </div>
-                <a class="btn btn-primary" href='{{ "osir/dns/#{order.id}"|url }}'>{{ 'Manage DNS records'|trans }}</a>
-            </div>
+            {% endif %}
 
             <div class="card-body tab-pane" id="whois-tab-pane" role="tabpanel" tabindex="0">
                 <div class="mb-3">

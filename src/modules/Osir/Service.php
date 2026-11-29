@@ -24,6 +24,7 @@ use Osir\FossBilling\Import\ImportService;
 use Osir\FossBilling\Import\PriceRule;
 use Osir\FossBilling\Import\RemoteDomain;
 use Osir\FossBilling\Import\TldCost;
+use Osir\FossBilling\Import\UsdRate;
 use Osir\FossBilling\Mapping\ContactData;
 use Osir\FossBilling\Service\IdempotencyKeys;
 use Osir\FossBilling\Service\OrderRef;
@@ -72,6 +73,9 @@ class Service implements InjectionAwareInterface
     }
 
     private static ?string $version = null;
+
+    /** @var array{code: string, rate: float, rate_updated: string|null, default_rate: float}|null resolved once per request */
+    private ?array $pricingCurrency = null;
 
     protected ?\Pimple\Container $di = null;
 
@@ -152,7 +156,7 @@ class Service implements InjectionAwareInterface
                 'max_years' => $tld->maxYears,
                 'has_premium' => $tld->hasPremium,
                 'has_restrictions' => $tld->hasRestrictions,
-                'list_price' => self::prices($tld->registerCents, $tld->renewCents, $tld->transferCents),
+                'list_price' => self::prices($this->inDefaultCurrency($tld->registerCents), $this->inDefaultCurrency($tld->renewCents), $this->inDefaultCurrency($tld->transferCents)),
                 'platform' => $this->existingRow($existing[$tld->tld] ?? null, $registrarId),
             ];
         }
@@ -311,7 +315,8 @@ class Service implements InjectionAwareInterface
             throw new InformationException('Process at most :n TLDs per request.', [':n' => (string) self::MAX_TLDS_PER_CALL]);
         }
         $registrar = $this->registrar($registrarId);
-        $this->assertUsd();
+        // Resolved before the first TLD, so a missing USD rate is reported once and up front.
+        $this->pricingCurrency();
         $catalog = $this->cachedCatalog($registrar, false);
         $existing = $this->existingTlds();
         $domains = $this->domainService();
@@ -326,8 +331,11 @@ class Service implements InjectionAwareInterface
                 $row['display'] = self::displayTld($tld);
                 $entry = $catalog[$tld] ?? throw new InformationException('OSIR does not offer :tld.', [':tld' => $tld]);
                 $cost = $this->cachedCost($registrar, $entry);
-                $row['cost'] = self::prices($cost->registerCents, $cost->renewCents, $cost->transferCents);
-                $row['price'] = self::prices($rule->sellingCents($cost->registerCents), $rule->sellingCents($cost->renewCents), $rule->sellingCents($cost->transferCents));
+                $register = $this->inDefaultCurrency($cost->registerCents);
+                $renew = $this->inDefaultCurrency($cost->renewCents);
+                $transfer = $this->inDefaultCurrency($cost->transferCents);
+                $row['cost'] = self::prices($register, $renew, $transfer);
+                $row['price'] = self::prices($rule->sellingCents($register), $rule->sellingCents($renew), $rule->sellingCents($transfer));
                 $row['estimated'] = $cost->estimated;
                 $current = $this->existingRow($existing[$tld] ?? null, $registrarId);
                 $row['platform'] = $current;
@@ -673,6 +681,37 @@ class Service implements InjectionAwareInterface
     }
 
     /**
+     * Whether this order's domain is one this plugin manages DNS for: an active domain order on an
+     * OSIR registrar that is not in Test Mode. Themes ask this to decide whether to show the DNS
+     * link, so it answers with a bool rather than an error, touches no OSIR API, and never throws -
+     * a link that cannot be built is simply not shown.
+     */
+    public function dnsManaged(\Model_ClientOrder $order): bool
+    {
+        try {
+            $service = $this->orderService()->getOrderService($order);
+            if (!$service instanceof \Model_ServiceDomain || $order->status !== \Model_ClientOrder::STATUS_ACTIVE) {
+                return false;
+            }
+            $registrar = $this->db()->load('TldRegistrar', self::int($service->tld_registrar_id));
+            if (!$registrar instanceof \Model_TldRegistrar || (bool) $registrar->test_mode || $registrar->registrar !== 'Osir') {
+                return false;
+            }
+
+            return self::str($service->sld) !== '' && self::str($service->tld) !== '';
+        } catch (InformationException) {
+            // The ordinary answers - not a domain order, not active, no such registrar.
+            return false;
+        } catch (\Throwable $e) {
+            // Anything else is a fault, and it would make the DNS tab vanish for every client with
+            // nothing to show why. The client still sees no link; the administrator sees the reason.
+            $this->log(\Box_Log::ERR, sprintf('OSIR could not decide whether order #%d has a DNS page: %s', self::int($order->id), $e->getMessage()));
+
+            return false;
+        }
+    }
+
+    /**
      * Resolves the order to the domain it holds and an OSIR DNS client for it.
      *
      * The caller has already proven the order belongs to the signed-in client (the client API
@@ -934,15 +973,62 @@ class Service implements InjectionAwareInterface
     }
 
     /**
-     * OSIR bills in USD and TLD prices are stored in FOSSBilling's default currency, so importing
-     * prices into a non-USD installation would silently mis-price every TLD.
+     * OSIR invoices in USD; FOSSBilling stores TLD prices in its default currency. Both can differ,
+     * and nobody should have to make USD the default to import prices, so the amounts are converted
+     * with FOSSBilling's own rate - the one the cart uses, where an amount in the default currency
+     * times a currency's rate gives the amount in that currency. USD to default therefore divides.
+     *
+     * @return array{code: string, rate: float, rate_updated: string|null, default_rate: float}
+     *                the default currency, USD per one of it, when that rate last changed, and the
+     *                default currency's own rate (1 in a healthy installation)
      */
-    private function assertUsd(): void
+    public function pricingCurrency(): array
     {
-        $default = $this->currencyService()->getCurrencyRepository()->findDefault();
-        if ($default === null || strtoupper($default->getCode()) !== 'USD') {
-            throw new InformationException('TLD import needs USD as FOSSBilling\'s default currency (OSIR prices are in USD).');
+        if ($this->pricingCurrency !== null) {
+            return $this->pricingCurrency;
         }
+        $currencies = $this->currencyService()->getCurrencyRepository();
+        $default = $currencies->findDefault();
+        if ($default === null) {
+            throw new InformationException('FOSSBilling has no default currency yet. Set one under Settings, Currencies.');
+        }
+        $code = strtoupper($default->getCode());
+        // The default currency's own rate is 1 by definition, and FOSSBilling multiplies every
+        // invoice by it. If it is not 1, the page and the invoices would disagree, so it is
+        // reported rather than used.
+        $defaultRate = $default->getConversionRate();
+
+        if ($code === 'USD') {
+            // Deliberately 1, not the stored USD rate: with USD as the default there is nothing to
+            // convert, which is what made the old "switch the default to USD" workaround harmless.
+            return $this->pricingCurrency = ['code' => 'USD', 'rate' => 1.0, 'rate_updated' => null, 'default_rate' => $defaultRate];
+        }
+
+        $usd = $currencies->findOneByCode('USD');
+        $rate = $usd?->getConversionRate();
+        if ($usd === null || $rate === null) {
+            throw new InformationException('OSIR charges in USD, which is not one of your currencies. Add USD under Settings, Currencies - its rate is what converts OSIR\'s prices into :code. It does not have to be your default currency.', [':code' => $code]);
+        }
+        if ($rate <= 0) {
+            throw new InformationException('The USD conversion rate under Settings, Currencies must be greater than zero.');
+        }
+
+        return $this->pricingCurrency = [
+            'code' => $code,
+            'rate' => $rate,
+            // A rate nobody has refreshed for months is the one way left to price below cost, so
+            // the page shows its age and lets the administrator judge it.
+            'rate_updated' => $usd->getUpdatedAt()?->format('Y-m-d'),
+            'default_rate' => $defaultRate,
+        ];
+    }
+
+    /** USD cents as cents of the default currency ({@see UsdRate}, which rounds up). */
+    private function inDefaultCurrency(int $usdCents): int
+    {
+        $rate = $this->pricingCurrency()['rate'];
+
+        return ($rate === 1.0 ? UsdRate::same() : UsdRate::of($rate))->convert($usdCents);
     }
 
     /** Conversion rate from the default currency to the client's (1.0 for the default). */
@@ -998,7 +1084,7 @@ class Service implements InjectionAwareInterface
         return sprintf('%.2f', is_numeric($value) ? (float) $value : 0.0);
     }
 
-    /** @return Prices decimal strings in USD */
+    /** @return Prices decimal strings, in the shop's default currency */
     private static function prices(int $register, int $renew, int $transfer): array
     {
         return ['register' => self::money($register), 'renew' => self::money($renew), 'transfer' => self::money($transfer)];

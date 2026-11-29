@@ -207,8 +207,12 @@ refused: the registry has already moved its expiry a year ahead, so FOSSBilling 
 Renew it at OSIR first. Import the TLDs first. For TLDs with a minimum renewal period above one year, the
 order renews for that period. Re-pricing a TLD also changes the renewal price of its existing orders.
 
-TLD import needs USD as FOSSBilling's default currency, because OSIR's prices are in USD.
-Like everything else, the import does not work while Test Mode is on.
+**Currencies.** OSIR invoices in USD, and FOSSBilling stores TLD prices in its default currency. You do not
+have to make USD your default: add USD under **Settings → Currencies** and the import converts OSIR's prices
+with the rate you have there (rounded up to the cent, so a converted cost is never under what OSIR charges).
+The page says which currency it is pricing in and at what rate. If your default *is* USD there is nothing to
+do. Without USD among your currencies there is no rate to convert with, and the page says so rather than
+guess. Like everything else, the import does not work while Test Mode is on.
 
 The module needs the **Use the OSIR import** staff permission, plus **Manage TLDs** to import TLDs, and order
 and domain management to import domains.
@@ -234,17 +238,53 @@ What it enforces:
 The page needs the module to be activated under **Extensions**, and the domains to be registered through the
 OSIR registrar. It is not shown for domains at another registrar.
 
-### Linking to it from the domain page
+### Linking to the DNS page
 
-The OSIR theme already does this: from 1.2.1 its domain page has a **DNS** tab beside Nameservers.
+The OSIR theme already does this: from 1.2.1 its domain page has a **DNS** tab beside Nameservers, and from
+1.6.0 that tab appears **only on domains OSIR manages**.
 
-On any other theme you add the link yourself, because FOSSBilling's domain page cannot be extended by a module.
-Copy `modules/Servicedomain/templates/client/mod_servicedomain_manage.html.twig` into
-`themes/<your theme>/html/` if you have not already, and put this in the tab bar:
+On any other theme you add the link yourself, because the domain page cannot be extended by a module. Copy
+`modules/Servicedomain/templates/client/mod_servicedomain_manage.html.twig` into `themes/<your theme>/html/`
+if you have not already, and put **one line** in the tab bar:
 
 ```twig
-<a class="nav-link" href='{{ "osir/dns/#{order.id}"|url }}'>{{ 'DNS'|trans }}</a>
+{% include 'mod_osir_dns_link.html.twig' ignore missing with {'order_id': order.id} only %}
 ```
+
+That template ships with the module and shows the link only when this plugin really manages that domain's
+DNS — an active order, on an OSIR registrar, with Test Mode off. **A domain on any other registrar renders
+nothing**, which is what a shop with more than one registrar needs: no DNS tab on domains whose records OSIR
+does not hold. It decides from the order alone and asks OSIR nothing, so it costs no API call per page view.
+
+Two options, both optional:
+
+```twig
+{# your theme's own class for a tab, and your own wording #}
+{% include 'mod_osir_dns_link.html.twig' ignore missing with {'order_id': order.id, 'class': 'list-group-item', 'label': 'DNS records'|trans} only %}
+```
+
+`ignore missing` is what makes the line safe to leave in a theme for good: remove the plugin and it renders
+nothing instead of breaking the page. `only` stops the partial picking up a `class` or `label` that happens
+to exist in your theme's scope. Deactivating the module under **Extensions** is handled inside the template,
+which checks that first — and so is a missing `order_id`, which renders nothing rather than failing the page.
+
+**Upgrading from 1.5.x or older:** if you pasted the old raw `<a class="nav-link" href='{{ "osir/dns/…" }}'>`
+line into a theme, replace it with the include above. The old line shows the DNS tab on *every* domain,
+including domains at your other registrars.
+
+If you would rather write the condition yourself — for instance to put the link somewhere the include does not
+fit — this is what it comes down to:
+
+```twig
+{% if guest.extension_is_on({'mod': 'osir'}) and client and client.osir_dns_available({'order_id': order.id}) %}
+    <a class="nav-link" href='{{ "osir/dns/#{order.id}"|url }}'>{{ 'DNS'|trans }}</a>
+{% endif %}
+```
+
+The order of those three matters: Twig stops at the first false one, so the module's endpoint is never called
+when the module is off. `osir_dns_available` answers `true` or `false` and never raises — a client's own
+order on OSIR is `true`, anything else (another registrar, Test Mode, an inactive order, somebody else's
+order) is `false`.
 
 ## ClientFence
 
@@ -299,13 +339,14 @@ Two differences worth knowing:
 - **The DNS page needs a link.** ClientFence has no extension point for adding a tab to the domain page, so
   with the stock palisade theme the page is reachable at `/osir/dns/<order id>` but nothing points to it. To
   add the link, copy `themes/palisade/html/mod_servicedomain_manage.html.twig` into your own theme and put
-  this beside the other tabs:
+  one line beside the other tabs:
 
   ```twig
-  <a class="nav-link" href='{{ "osir/dns/#{order.id}"|url }}'>{{ 'DNS'|trans }}</a>
+  {% include 'mod_osir_dns_link.html.twig' ignore missing with {'order_id': order.id} only %}
   ```
 
-  A theme upgrade overwrites that file, so re-apply it after one.
+  A theme upgrade overwrites that file, so re-apply it after one. See
+  [Linking to the DNS page](#linking-to-the-dns-page) for what that line does and how to style it.
 
 ## Optional: the OSIR client theme
 

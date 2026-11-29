@@ -60,3 +60,16 @@ if (!str_contains($c, "OSIR_REGISTRAR_API_URL")) {
     echo "config.php: dev overrides added\n";
 } else { echo "config.php: dev overrides already present\n"; }
 '
+
+# FOSSBilling throttles its own API per caller, and the e2e suite makes hundreds of admin calls in
+# a few seconds. On a dev stack that only produces confusing failures ("Rate limit exceeded" from
+# unrelated scenarios), so the limiter is off here. It stays on in any real installation.
+$DC exec -T fossbilling php -r '
+$f = "/var/www/html/config.php";
+$c = file_get_contents($f);
+if (preg_match("/\x27rate_limiter\x27 =>\s*\n\s*array \(\s*\n\s*\x27enabled\x27 => true,/", $c)) {
+    $c = preg_replace("/(\x27rate_limiter\x27 =>\s*\n\s*array \(\s*\n\s*\x27enabled\x27 => )true,/", "$1false,", $c, 1);
+    file_put_contents($f, $c);
+    echo "config.php: API rate limiter disabled (dev stack only)\n";
+} else { echo "config.php: API rate limiter already off\n"; }
+'

@@ -51,6 +51,21 @@ class Admin extends \FOSSBilling\Api\AbstractApi
     }
 
     /**
+     * The currency the import page prices in, and OSIR's rate into it. OSIR invoices in USD; this
+     * is how many USD one unit of the default currency buys, straight from FOSSBilling's rates.
+     *
+     * @param array<string, mixed> $data
+     *
+     * @return array{code: string, rate: float, rate_updated: string|null, default_rate: float}
+     */
+    public function pricing_currency(array $data = []): array
+    {
+        $this->checkPermissions('osir', 'import');
+
+        return $this->osir()->pricingCurrency();
+    }
+
+    /**
      * OSIR's TLD catalog with list prices and the matching FOSSBilling TLD, if any.
      *
      * @param array{registrar_id: int, refresh?: bool} $data

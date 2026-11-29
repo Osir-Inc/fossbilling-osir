@@ -10,12 +10,15 @@ use Osir\FossBilling\Exception\ValidationException;
  * Turns OSIR's cost into a FOSSBilling selling price: cost + percentage + fixed amount, then
  * rounded up. All arithmetic is in integer cents (the percentage in basis points), so there is
  * no floating-point drift, and the result is never below the cost.
+ *
+ * The cents are the platform's, not OSIR's: the caller converts OSIR's USD into the shop's
+ * currency first, so a fixed markup is in whatever currency the shop sells in.
  */
 final class PriceRule
 {
     /** 1000 %: anything above is almost certainly a typo. */
     public const int MAX_PERCENT_BASIS_POINTS = 100_000;
-    /** 1000.00 USD per year. */
+    /** 1000.00 per year, in the shop's own currency. */
     public const int MAX_FIXED_CENTS = 100_000;
 
     private function __construct(

@@ -5,9 +5,12 @@ Geist Mono (self-hosted), bordered white cards on a light grey page, mono labels
 badges. The home page is a domain search with your TLD prices.
 
 It is optional and independent of the registrar plugin: it works with any FOSSBilling 0.8.7 installation. One
-template is aware of the plugin: the domain management page has a **DNS** tab, which is simply a link. With the
-OSIR plugin installed it opens the customer's DNS records; without it the tab is a dead link, so remove it from
-`html/mod_servicedomain_manage.html.twig` if you use the theme on its own.
+template is aware of the plugin: the domain management page has a **DNS** tab, which is simply a link to the
+customer's DNS records.
+
+From 1.6.0 that tab appears only on domains the OSIR plugin manages DNS for — an active order on an OSIR
+registrar with Test Mode off. Domains at your other registrars show no DNS tab, and with the plugin absent
+the tab never appears at all, so there is nothing to remove if you use the theme on its own.
 
 ## Install
 
