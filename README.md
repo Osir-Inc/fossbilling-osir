@@ -42,7 +42,10 @@ The adapter has no Composer dependencies. It uses the Symfony HttpClient that sh
 
 ## Installation
 
-FOSSBilling cannot install domain registrars from its extension directory yet, so installation is manual:
+FOSSBilling cannot install domain registrars from its extension directory yet — it has no install path for a
+`domain-registrar` extension, only for modules, themes, payment gateways and translations — so installation is
+manual. The [directory listing](https://extensions.fossbilling.org/extension/osir) is there to find the plugin
+and download it; these are the steps afterwards:
 
 1. Download `osir-fossbilling-registrar-<version>.zip` and `SHA256SUMS` from the
    [latest release](https://github.com/Osir-Inc/fossbilling-osir/releases/latest) (under **Assets**), and check the zip's SHA-256
@@ -53,6 +56,7 @@ FOSSBilling cannot install domain registrars from its extension directory yet, s
    library/Registrar/Adapter/Osir.php
    library/Registrar/Adapter/Osir/…
    modules/Osir/…            (the "OSIR domains" module: admin import + the client DNS page)
+   manifest.json             (metadata for FOSSBilling's extension directory; nothing reads it at runtime)
    ```
 3. In the admin panel, open **Domain Management → Registrars**, find **Osir** under the registrars available
    for installation and click **Install**.

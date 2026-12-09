@@ -139,7 +139,16 @@ jobs:
           diff -r --exclude=README.md --exclude=LICENSE --exclude=CHANGELOG.md --exclude=SECURITY.md \
             src/library /tmp/zip/library
           diff -r src/modules /tmp/zip/modules
-          test "$(ls /tmp/zip)" = "$(printf 'library\nmodules')"
+          test "$(ls /tmp/zip)" = "$(printf 'library\nmanifest.json\nmodules')"
+          # the extension directory reads this file; a wrong version there lists the wrong release
+          python3 - <<'PYMANIFEST'
+          import json, re
+          m = json.load(open('/tmp/zip/manifest.json'))
+          v = re.search(r"PLUGIN = '([^']+)'", open('src/library/Registrar/Adapter/Osir/src/Version.php').read()).group(1)
+          assert m['version'] == v, f"manifest {m['version']} != Version::PLUGIN {v}"
+          assert m['type'] == 'domain-registrar' and m['id'] == 'osir' and m['manifest_version'] == 1, m
+          print('manifest.json', m['version'], 'ok')
+          PYMANIFEST
           mkdir -p /tmp/cf && python3 -m zipfile -e dist/osir-clientfence-registrar-*.zip /tmp/cf
           diff -r --exclude=README.md --exclude=LICENSE --exclude=CHANGELOG.md --exclude=SECURITY.md \
             build/clientfence/library /tmp/cf/library

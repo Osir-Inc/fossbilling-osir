@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.6.1] - 2026-12-09
+
+### Changed
+- The FOSSBilling archive carries a `manifest.json` at its root. It is metadata for [FOSSBilling's extension
+  directory](https://extensions.fossbilling.org/extension/osir), which since late November takes a listing's
+  name, type, author, licence, homepage and release version from a manifest at the ZIP's root and refuses an
+  upload without one — so the listing could not be updated past 1.3.1. FOSSBilling itself never reads the
+  file: it has no install path for a `domain-registrar` extension at all, which is why a registrar is always
+  installed by hand. Nothing in a FOSSBilling root is called `manifest.json`, so it overwrites nothing;
+  verified by extracting the archive over a working installation.
+- The build validates that manifest against the directory's own schema before packing it, because the
+  directory rejects a bad one as "Invalid request" without saying which field was wrong.
+
 ## [1.6.0] - 2026-11-29
 
 ### Changed

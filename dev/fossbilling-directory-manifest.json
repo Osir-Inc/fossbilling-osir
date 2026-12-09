@@ -1,0 +1,18 @@
+{
+  "manifest_version": 1,
+  "type": "domain-registrar",
+  "id": "osir",
+  "name": "OSIR",
+  "version": "0.0.0",
+  "description": "Register, transfer and renew domains at OSIR, with DNS management in your client area.",
+  "author": {
+    "name": "OSIR",
+    "url": "https://osir.com"
+  },
+  "license": "Apache-2.0",
+  "homepage_url": "https://github.com/Osir-Inc/fossbilling-osir",
+  "requires": {
+    "fossbilling": ">=0.8.7",
+    "php": ">=8.3"
+  }
+}

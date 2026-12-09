@@ -2,9 +2,18 @@
 # Builds the release archive dist/osir-fossbilling-registrar-<version>.zip and dist/SHA256SUMS.
 #
 # The archive is extracted by users INTO THEIR FOSSBILLING ROOT, so it contains nothing but
-# library/Registrar/Adapter/Osir.php, library/Registrar/Adapter/Osir/** and the companion import
-# module modules/Osir/** (the README, licence and changelog go inside the adapter folder: a
-# top-level README.md or LICENSE would overwrite FOSSBilling's own). The build is reproducible: sorted entries, fixed timestamps and modes, so
+# library/Registrar/Adapter/Osir.php, library/Registrar/Adapter/Osir/**, the companion import
+# module modules/Osir/** and one manifest.json (the README, licence and changelog go inside the
+# adapter folder: a top-level README.md or LICENSE would overwrite FOSSBilling's own).
+#
+# That manifest is what FOSSBilling's extension directory reads: it takes the listing's name, type,
+# author, licence, homepage and the release version from a manifest.json at the ZIP's root, and
+# refuses an upload without one. FOSSBilling itself never reads it - it has no install path for a
+# domain-registrar extension at all (Extension\Service::getExtensionPath has no case for that
+# type), which is why a registrar is always installed by hand and why a file at the root is only
+# metadata. Nothing in a FOSSBilling root is called manifest.json, so it overwrites nothing.
+#
+# The build is reproducible: sorted entries, fixed timestamps and modes, so
 # the same commit yields the same SHA-256 with the same Python/zlib (CI pins the runner image).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -23,7 +32,35 @@ if [[ -n "${GITHUB_REF_NAME:-}" && "${GITHUB_REF_TYPE:-}" == "tag" && "$GITHUB_R
   echo "Tag $GITHUB_REF_NAME does not match Version::PLUGIN $VERSION" >&2; exit 1
 fi
 
-mkdir -p dist
+mkdir -p dist build
+MANIFEST="build/directory-manifest.json"
+python3 - "$VERSION" "$MANIFEST" <<'PYMANIFEST'
+import json, re, sys
+
+version, out = sys.argv[1], sys.argv[2]
+manifest = json.load(open("dev/fossbilling-directory-manifest.json"))
+manifest["version"] = version
+
+# The directory's own schema (its openapi/extensions-v2.json, "Manifest"). An upload that fails it
+# is rejected as "Invalid request" with no hint about which field, so it is checked here instead.
+required = ["manifest_version", "type", "id", "name", "version", "description", "author", "license", "requires"]
+assert not [k for k in required if k not in manifest], f"manifest is missing {[k for k in required if k not in manifest]}"
+assert set(manifest) <= set(required) | {"homepage_url"}, f"unknown keys: {set(manifest) - set(required) - {'homepage_url'}}"
+assert manifest["manifest_version"] == 1
+assert manifest["type"] in ("module", "theme", "payment-gateway", "server-manager", "domain-registrar", "translation")
+assert re.fullmatch(r"[a-z0-9_-]{1,64}", manifest["id"]), manifest["id"]
+assert re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", manifest["version"]), manifest["version"]
+assert 1 <= len(manifest["name"]) <= 100 and 1 <= len(manifest["description"]) <= 500
+assert re.fullmatch(r"[A-Za-z0-9.\-+_:() |]{1,1000}", manifest["license"]), manifest["license"]
+assert set(manifest["author"]) <= {"name", "url"} and manifest["author"].get("name")
+assert manifest["requires"].get("fossbilling") and set(manifest["requires"]) <= {"fossbilling", "php", "modules"}
+
+with open(out, "w") as fh:
+    json.dump(manifest, fh, indent=2)
+    fh.write("\n")
+print(f"{out}: {manifest['type']} {manifest['id']} {manifest['version']}")
+PYMANIFEST
+
 OUT="dist/osir-fossbilling-registrar-${VERSION}.zip"
 python3 - "$OUT" <<'PY'
 import os, sys, zipfile
@@ -41,10 +78,12 @@ docs = {  # repository file -> path inside the archive
     "LICENSE": "library/Registrar/Adapter/Osir/LICENSE",
     "CHANGELOG.md": "library/Registrar/Adapter/Osir/CHANGELOG.md",
     "SECURITY.md": "library/Registrar/Adapter/Osir/SECURITY.md",
+    # Metadata for FOSSBilling's extension directory; see the comment at the top of this script.
+    "build/directory-manifest.json": "manifest.json",
 }
 entries = sorted([(os.path.relpath(f, src), f) for f in files] + [(dst, srcf) for srcf, dst in docs.items()])
 for arc, _ in entries:
-    assert arc.startswith(("library/Registrar/Adapter/Osir", "modules/Osir/")), arc
+    assert arc.startswith(("library/Registrar/Adapter/Osir", "modules/Osir/")) or arc == "manifest.json", arc
     assert "/." not in arc and not arc.endswith((".bak", ".orig")), arc
 
 with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as z:
