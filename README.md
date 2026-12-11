@@ -6,7 +6,7 @@ Register, transfer, renew and manage domains through [OSIR](https://osir.com) fr
 - Registration, transfer-in and renewal, including renewals paid after the registry has already auto-renewed
 - Nameservers, contacts, transfer lock, WHOIS privacy and transfer (EPP) codes
 - Expiry synchronisation through FOSSBilling's cron
-- Refuses to run in FOSSBilling's **Test Mode**: OSIR has no test environment, so nothing is ever sent by mistake
+- Refuses to run in FOSSBilling's **Test Mode**: OSIR has no test environment, so nothing is ever sent by mistake — there is a [development environment](#development-environment) with a mock of the OSIR API instead
 - `osir-doctor`, a read-only diagnostics command
 - Runs on **ClientFence** as well, from the same sources ([details](#clientfence))
 - **OSIR import** (System → OSIR import, part of the OSIR domains module): import OSIR's TLDs with your
@@ -147,13 +147,16 @@ settings: FOSSBilling 0.8.7 and newer store it in the database and never show it
 | Allow premium domains within the cost limit | Off by default, and premium names are refused. With `Yes` **and** a maximum cost per year set, a premium name is allowed as long as OSIR's price for it stays within that limit — at checkout, at registration, and at renewal or transfer. Without a limit it changes nothing. See [Premium domains](#premium-domains). |
 | Create DNS zone at OSIR | `Yes` only if your domains use OSIR's nameservers. |
 | Debug logging | Logs every OSIR request: method, path, status, duration and a reference id. Request bodies and successful response bodies are never logged. Turn it off when you are not troubleshooting. |
-| Test Mode (FOSSBilling's own switch) | Keep it **off**. OSIR has no test environment, so while Test Mode is on the adapter refuses every operation and sends nothing to OSIR; the log says why (one line per refused action, including every customer domain search and every domain in each cron sync). To try the plugin, register one inexpensive domain for yourself. |
+| Test Mode (FOSSBilling's own switch) | Keep it **off**. OSIR has no test environment, so while Test Mode is on the adapter refuses every operation and sends nothing to OSIR; the log says why (one line per refused action, including every customer domain search and every domain in each cron sync). To try the plugin without spending anything, run the [development environment](#development-environment); to prove the real thing, register one inexpensive domain for yourself. |
 
 The API endpoint (`https://be.osir.com`) is deliberately **not** an admin setting, so someone with access to
-your admin panel cannot redirect your API key to another server. Two server-level constants exist for OSIR
-staging environments only. Do not set them in production:
+your admin panel cannot redirect your API key to another server. Two server-level constants can override it,
+and they belong in a development installation only — never in production:
 - `OSIR_REGISTRAR_API_URL` (https only);
 - `OSIR_REGISTRAR_CA_FILE`, which replaces the trusted certificate authorities for the API connection.
+
+The development stack described under [Development environment](#development-environment) sets both for you,
+so the adapter talks to a local mock of the OSIR API instead of the real one.
 
 ## Premium domains
 
@@ -480,6 +483,51 @@ Delete the three paths listed under [Upgrading](#upgrading), upload the archive 
 Errors from the connection or from OSIR end with `Reference: <id>`. Search the FOSSBilling log (**System →
 Logs**, or `data/log/`) for that id to see what OSIR answered, and quote it to OSIR support. Other messages,
 such as an incomplete contact or a price above your limit, explain themselves.
+
+## Development environment
+
+**There is no OSIR sandbox and no test keys.** OSIR's own test switch changes only which registry connection
+is used — the balance, invoices, e-mails and DNS zones stay real — so this plugin accepts only `osir_live_…`
+keys and refuses to run while FOSSBilling's Test Mode is on. A test setting that quietly spends money is worse
+than no test mode at all.
+
+Instead, this repository ships a development environment you can run yourself: FOSSBilling, a database and a
+**mock of the OSIR API**, in Docker, with nothing of yours at OSIR involved.
+
+```sh
+git clone https://github.com/Osir-Inc/fossbilling-osir
+cd fossbilling-osir
+make up && make install
+```
+
+FOSSBilling is then on `http://127.0.0.1:18480`, with the admin credentials in `dev/.env`. Install **Osir**
+under **Domain Management → Registrars** and paste the key the mock accepts:
+
+```
+osir_live_E2eLiveKeyAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+```
+
+Keep Test Mode off, activate the **OSIR domains** module, and then work as you would live: import TLDs,
+register, renew, transfer, edit DNS. Nothing reaches a registry and nothing is charged. The mock answers every
+endpoint this plugin uses, over verified TLS, and makes the awkward cases easy to reach: names beginning
+`taken-`, `premium-`, `bargain-`, `outage-`, `mine-` or `foreign-` behave as registered, premium, cheaply
+premium, unreachable, already in your account or owned by another OSIR customer, and `/__mock/faults` forces a
+lost answer *after* a registration was committed. `make e2e` runs this repository's own end-to-end suite
+against your stack, `make doctor` reports its health, and [dev/README.md](dev/README.md) documents the rest.
+
+The mock is our test double, maintained for those tests rather than sold as a product: OSIR's API
+documentation remains the contract, and the mock cannot prove your API key, your balance or your invoicing.
+
+### Testing against the real API
+
+When you want to prove the real thing, use a **separate API key** for the development installation — ideally
+on its own OSIR account with a small balance — set a **maximum cost per year**, and register one inexpensive
+domain. Three things to know first:
+
+- the registration is real, with real WHOIS data and a real renewal date;
+- OSIR cannot delete a domain through the API, so a test domain stays in the account until it expires;
+- domain searches and price quotes count against your account's hourly registry budget (600 checks), which
+  your live shop's own searches share — another reason to keep development on its own key.
 
 ## Development
 

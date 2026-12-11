@@ -23,13 +23,25 @@ it talks to OSIR in production. Nothing in the test setup disables TLS verificat
 
 ```sh
 make env certs up install   # once: credentials, dev CA, start, non-interactive FOSSBilling install
-make e2e                    # end-to-end suite (83 checks)
+make e2e                    # end-to-end suite (187 checks)
 make test analyse cs        # unit tests, PHPStan, coding style (throwaway PHP 8.3 container)
 make test-all-php           # unit tests on PHP 8.3, 8.4 and 8.5
 make doctor                 # run osir-doctor inside the FOSSBilling container
 make down                   # stop (data is kept in named volumes)
 make clean                  # stop and delete volumes, certs, credentials
 ```
+
+`install` leaves FOSSBilling on `http://127.0.0.1:18480` with the admin credentials in `dev/.env`, and pins
+the two endpoint constants so the adapter talks to the mock instead of OSIR. It does **not** install the
+registrar: do that in the panel under **Domain Management → Registrars**, and paste the only key the mock
+accepts (`dev/mock-osir/router.php`, `KEYS`):
+
+```
+osir_live_E2eLiveKeyAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+```
+
+Keep FOSSBilling's Test Mode off, as in production: the adapter refuses every operation while it is on.
+Then activate the **OSIR domains** module under **Extensions** and the stack behaves like a live shop.
 
 Generated, git-ignored files:
 - `dev/.env`: random database and admin passwords, mode 600;
